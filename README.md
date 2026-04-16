@@ -1,0 +1,225 @@
+# Windows Paging Operation Lab
+
+This project helps you simulate and measure real Windows paging activity for performance testing.
+
+It includes:
+- A memory pressure generator that can cause real pagefile I/O.
+- A paging measurement script that collects key counters.
+- A report analyzer that produces readable markdown output with severity and ASCII charts.
+- A scenario orchestrator for baseline versus stress comparison.
+
+## Command Cheat-Sheet
+
+Run these from this folder in PowerShell.
+
+- Quick measure + report:
+
+  .\measure-paging.ps1 -DurationSec 30 -SampleIntervalSec 1
+  .\analyze-paging.ps1
+
+- Analyze a specific summary file:
+
+  .\analyze-paging.ps1 -SummaryPath ".\paging-results\paging-summary-YYYYMMDD-HHMMSS.json"
+
+- Baseline vs stress comparison:
+
+  .\simulate-paging-perf.ps1 -DurationSec 30 -SampleIntervalSec 1 -StressFractions @(0.50,0.65)
+
+- Real pagefile I/O stressor (Python):
+
+  python .\pagefile_io_stressor.py --target-fraction 1.10 --hold-seconds 120
+
+- Real pagefile I/O stressor (standalone EXE, no Python needed):
+
+  .\dist\pagefile_io_stressor.exe --target-fraction 1.10 --hold-seconds 120
+
+- Lower-risk stressor profile:
+
+  python .\pagefile_io_stressor.py --target-fraction 0.90 --hold-seconds 60
+
+  Or with EXE:
+
+  .\dist\pagefile_io_stressor.exe --target-fraction 0.90 --hold-seconds 60
+
+- Important:
+
+  .\measure-paging.ps1 is a PowerShell script. Do not run it with python.
+
+## Files
+
+- pagefile_io_stressor.py
+  - Python stress tool that oversubscribes memory and repeatedly touches pages.
+  - Intended to trigger real paging I/O under pressure.
+- dist/pagefile_io_stressor.exe
+  - Standalone executable version (built with PyInstaller).
+  - No Python required to run.
+  - Use this if Python is not installed or to simplify deployment.
+- measure-paging.ps1
+  - Collects paging counters and writes summary JSON plus sample CSV.
+- analyze-paging.ps1
+  - Reads summary and CSV and generates a proof report markdown file.
+  - Adds severity classification and counter interpretation notes.
+- simulate-paging-perf.ps1
+  - Runs baseline and stress scenarios and creates a comparison report.
+
+## Requirements
+
+- Windows
+- PowerShell 5.1 or PowerShell 7+
+- Python 3.9+
+
+## Important Safety Notes
+
+- Run on a test machine or VM when possible.
+- High pressure can make the machine slow or temporarily unresponsive.
+- Save any open work before stress testing.
+
+## Quick Start
+
+1. Open PowerShell in this folder.
+2. Run a short measurement:
+
+   .\measure-paging.ps1 -DurationSec 30 -SampleIntervalSec 1
+
+3. Generate a report for the latest run:
+
+   .\analyze-paging.ps1
+
+4. Open the newest paging-proof-*.md file in paging-results.
+
+## Real Pagefile I/O Stress Run
+
+Run the Python stressor to create sustained pressure:
+
+python .\pagefile_io_stressor.py --hold-seconds 120 --target-fraction 1.10
+
+Or use the standalone EXE (no Python needed):
+
+.\dist\pagefile_io_stressor.exe --hold-seconds 120 --target-fraction 1.10
+
+Then, in another terminal, collect metrics while stress is active:
+
+.\measure-paging.ps1 -DurationSec 60 -SampleIntervalSec 1
+.\analyze-paging.ps1
+
+What to look for in the report:
+- High PageReadsPerSec and PagesInputPerSec
+- High PageFaultsPerSec
+- Heavy verdict with strong proof signals
+
+## Baseline vs Stress Comparison
+
+Use the orchestrator to run a repeatable test sequence:
+
+.\simulate-paging-perf.ps1 -DurationSec 30 -SampleIntervalSec 1 -StressFractions @(0.50,0.65)
+
+Outputs:
+- perf-manifest-*.json
+- perf-comparison-*.md
+- Per-scenario summary and proof report files
+
+Run with an optional workload command:
+
+.\simulate-paging-perf.ps1 -WorkloadCommand ".\your-app.exe --arg value" -DurationSec 60 -StressFractions @(0.50,0.65)
+
+## Runbook
+
+### Profile 1: Safe Smoke Test
+
+Use this to confirm scripts and reporting are working with lower risk.
+
+1. Run a short baseline/stress pass:
+
+  .\simulate-paging-perf.ps1 -DurationSec 10 -SampleIntervalSec 1 -StressFractions @(0.50)
+
+2. Verify outputs exist in paging-results:
+  - perf-comparison-*.md
+  - paging-proof-*.md
+
+3. Expected behavior:
+  - Baseline usually Light or Moderate
+  - Stress usually Moderate or Heavy
+
+### Profile 2: Aggressive Stress Test
+
+Use this to push paging harder for performance boundary testing.
+
+1. Start stressor (terminal A, using EXE):
+
+   .\dist\pagefile_io_stressor.exe --target-fraction 1.25 --hold-seconds 180 --pulse-interval-ms 100
+
+   Or with Python:
+
+  .\measure-paging.ps1 -DurationSec 60 -SampleIntervalSec 1
+
+3. Analyze results:
+
+  .\analyze-paging.ps1
+
+4. Expected behavior:
+  - Heavy verdict likely
+  - High PageReadsPerSec and PagesInputPerSec
+  - Low AvailableMB during at least part of the run
+
+### Optional Repeatability Tips
+
+- Keep the same DurationSec and SampleIntervalSec across runs.
+- Close unrelated high-memory apps before each run.
+- Compare runs using perf-comparison-*.md generated by the orchestrator.
+
+## Troubleshooting
+
+### SyntaxError when running measure-paging.ps1 using python
+
+If you run:
+
+python .\measure-paging.ps1
+
+you will get Python syntax errors because this is a PowerShell script, not a Python script.
+
+Use:
+
+.\measure-paging.ps1
+
+### No summary file generated
+
+- Check script errors shown in terminal.
+- Confirm paging-results exists and is writable.
+- Re-run with shorter duration to validate quickly.
+
+### Stressor exits with MemoryError
+
+- Reduce pressure:
+  - Lower --target-fraction
+  - Or lower --target-mb
+- Example:
+
+  python .\pagefile_io_stressor.py --target-fraction 0.90 --hold-seconds 60
+
+## Report Interpretation
+
+Key counters:
+- PageReadsPerSec: strong indicator of hard-fault disk reads.
+- PagesInputPerSec: pages brought into RAM.
+- PageFaultsPerSec: total faults (soft + hard), useful for churn intensity.
+- AvailableMB: low values indicate memory pressure.
+- PageFileUsagePct: pagefile occupancy over time.
+
+A heavy paging run typically shows:
+- High average and peak PageReadsPerSec.
+- High average and peak PagesInputPerSec.
+- Low AvailableMB at least during part of the run.
+
+## Typical Artifacts
+
+Generated under paging-results:
+- paging-summary-YYYYMMDD-HHMMSS.json
+- paging-samples-YYYYMMDD-HHMMSS.csv
+- paging-proof-YYYYMMDD-HHMMSS.md
+- perf-manifest-YYYYMMDD-HHMMSS.json
+- perf-comparison-YYYYMMDD-HHMMSS.md
+
+## Notes
+
+- End-of-run pagefile delta may be negative even with real paging I/O.
+- Prefer hard paging counters (PageReadsPerSec and PagesInputPerSec) as primary evidence.
